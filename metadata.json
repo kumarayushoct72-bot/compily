@@ -1,0 +1,6 @@
+{
+  "name": "Kinetix",
+  "description": "Interactive 3D physics arena, real-time analytics dashboard, user management, voice-command search, AI recommendations, and multi-language compiler studio.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

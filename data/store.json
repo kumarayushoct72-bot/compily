@@ -1,0 +1,135 @@
+{
+  "users": [
+    {
+      "id": "usr-101",
+      "name": "Ananya Rao",
+      "email": "ananya.rao@kinetix.dev",
+      "role": "Admin",
+      "department": "Platform Architecture",
+      "status": "Active",
+      "avatarUrl": "/src/assets/images/avatar_lead_architect_1798043343796.jpg",
+      "compilesCount": 48,
+      "lastActiveAt": "2026-12-23T16:29:21.022Z",
+      "createdAt": "2026-08-14T10:20:00.000Z"
+    },
+    {
+      "id": "usr-102",
+      "name": "Lukas Lindner",
+      "email": "lukas.lindner@kinetix.dev",
+      "role": "Architect",
+      "department": "Systems & Compilers",
+      "status": "Active",
+      "avatarUrl": "/src/assets/images/avatar_systems_eng_1798043345462.jpg",
+      "compilesCount": 92,
+      "lastActiveAt": "2026-12-23T16:21:21.022Z",
+      "createdAt": "2026-09-02T14:05:00.000Z"
+    },
+    {
+      "id": "usr-103",
+      "name": "Ren Takahashi",
+      "email": "ren.takahashi@kinetix.dev",
+      "role": "Engineer",
+      "department": "Applied AI",
+      "status": "Active",
+      "avatarUrl": "/src/assets/images/avatar_ai_researcher_1798043345332.jpg",
+      "compilesCount": 64,
+      "lastActiveAt": "2026-12-23T16:05:21.022Z",
+      "createdAt": "2026-09-19T08:40:00.000Z"
+    },
+    {
+      "id": "usr-104",
+      "name": "Maya Patel",
+      "email": "maya.patel@kinetix.dev",
+      "role": "Analyst",
+      "department": "Runtime Telemetry",
+      "status": "Active",
+      "compilesCount": 31,
+      "lastActiveAt": "2026-12-23T14:33:21.022Z",
+      "createdAt": "2026-10-03T16:15:00.000Z"
+    },
+    {
+      "id": "usr-105",
+      "name": "Tomasz Kowalski",
+      "email": "tomasz.k@kinetix.dev",
+      "role": "Engineer",
+      "department": "Graphics & Physics",
+      "status": "Active",
+      "compilesCount": 77,
+      "lastActiveAt": "2026-12-23T11:33:21.022Z",
+      "createdAt": "2026-10-21T11:30:00.000Z"
+    },
+    {
+      "id": "usr-106",
+      "name": "Claire Dubois",
+      "email": "claire.dubois@kinetix.dev",
+      "role": "Viewer",
+      "department": "Product Operations",
+      "status": "Suspended",
+      "compilesCount": 9,
+      "lastActiveAt": "2026-12-19T16:33:21.022Z",
+      "createdAt": "2026-11-08T09:50:00.000Z"
+    }
+  ],
+  "compiles": [
+    {
+      "id": "cmp-a04842dd",
+      "language": "c",
+      "engine": "gcc 12.2.0",
+      "durationMs": 538,
+      "exitCode": 0,
+      "status": "success",
+      "codePreview": "int main(){ printf(\"OK_C\"); }",
+      "timestamp": "2026-12-23T16:33:27.630Z"
+    },
+    {
+      "id": "cmp-d06b9e25",
+      "language": "cpp",
+      "engine": "g++ 12.2.0",
+      "durationMs": 2069,
+      "exitCode": 0,
+      "status": "success",
+      "codePreview": "int main(){ std::cout << \"OK_CPP\"; }",
+      "timestamp": "2026-12-23T16:33:27.077Z"
+    },
+    {
+      "id": "cmp-c9695e3d",
+      "language": "python",
+      "engine": "Python 3.11.2",
+      "durationMs": 52,
+      "exitCode": 0,
+      "status": "success",
+      "codePreview": "print(2+2)",
+      "timestamp": "2026-12-23T16:33:24.993Z"
+    },
+    {
+      "id": "cmp-1",
+      "language": "cpp",
+      "engine": "g++ 12.2.0",
+      "durationMs": 284,
+      "exitCode": 0,
+      "status": "success",
+      "codePreview": "std::cout << \"Kinetic orbit trajectory (C++20)\";",
+      "timestamp": "2026-12-23T16:15:21.022Z"
+    },
+    {
+      "id": "cmp-2",
+      "language": "python",
+      "engine": "Python 3.11.2",
+      "durationMs": 42,
+      "exitCode": 0,
+      "status": "success",
+      "codePreview": "def step_orbit(angle, radius=1.0, angular_vel=0.45):",
+      "timestamp": "2026-12-23T16:22:21.022Z"
+    },
+    {
+      "id": "cmp-3",
+      "language": "c",
+      "engine": "gcc 12.2.0",
+      "durationMs": 196,
+      "exitCode": 0,
+      "status": "success",
+      "codePreview": "printf(\"Kinetic orbit trajectory (C11):\\n\");",
+      "timestamp": "2026-12-23T16:28:21.022Z"
+    }
+  ]
+}
