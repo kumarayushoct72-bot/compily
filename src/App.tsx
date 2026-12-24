@@ -7,6 +7,8 @@ import { UsersView } from './components/UsersView';
 import { CompilerStudio } from './components/CompilerStudio';
 import { InsightsView } from './components/InsightsView';
 import { CommandPalette } from './components/CommandPalette';
+import { PWAInstallControl } from './components/PWAInstallControl';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { soundEngine } from './utils/sound';
 
 const NAV_ITEMS: { id: AppView; label: string }[] = [
@@ -96,8 +98,9 @@ export default function App() {
           })}
         </nav>
 
-        {/* Zone 3: 1 primary action (Search & Voice) + mobile menu toggle */}
+        {/* Zone 3: Primary action (Search & Voice) + compact Install trigger + mobile menu */}
         <div className="flex items-center gap-2 shrink-0">
+          <PWAInstallControl compact />
           <button
             type="button"
             onClick={() => {
@@ -144,6 +147,9 @@ export default function App() {
               </button>
             );
           })}
+          <div className="pt-2 mt-1 border-t border-slate-800">
+            <PWAInstallControl />
+          </div>
         </nav>
       )}
 
@@ -187,6 +193,9 @@ export default function App() {
         onShockwave={handleTriggerShockwave}
         onAskAi={handleAskAi}
       />
+
+      {/* Offline Connectivity Banner */}
+      <OfflineIndicator />
     </div>
   );
 }

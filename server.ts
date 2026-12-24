@@ -3,6 +3,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
+import { fileURLToPath } from 'url';
 import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import { randomUUID } from 'crypto';
@@ -928,6 +929,255 @@ app.post('/api/ai/analyze-code', async (req: Request, res: Response) => {
   }
 });
 
+// ============================================================
+// VS Code-Style Persistent Workspace Filesystem API
+// Strictly confined inside ./workspace to block path traversal
+// ============================================================
+const WORKSPACE_ROOT = path.resolve(process.cwd(), 'workspace');
+const MAX_FILE_BYTES = 256 * 1024;
+
+function normalizeRelPath(input: string): string {
+  const cleaned = input.replace(/\\/g, '/').trim().replace(/^\/+/, '');
+  return cleaned;
+}
+
+function resolveWorkspacePath(rawInput: string, allowRoot = false): { rel: string; abs: string } {
+  if (typeof rawInput !== 'string' || rawInput.includes('\0')) {
+    throw new Error('Invalid file path.');
+  }
+  const rel = normalizeRelPath(rawInput);
+  if (!rel) {
+    if (allowRoot) return { rel: '', abs: WORKSPACE_ROOT };
+    throw new Error('File path cannot be empty.');
+  }
+  if (/^[a-zA-Z]:/.test(rel) || rel.split('/').some((seg) => seg === '..' || seg === '.')) {
+    throw new Error('Path traversal is not allowed.');
+  }
+  if (rel.length > 260) {
+    throw new Error('Path is too long.');
+  }
+  const abs = path.resolve(WORKSPACE_ROOT, rel);
+  if (abs !== WORKSPACE_ROOT && !abs.startsWith(WORKSPACE_ROOT + path.sep)) {
+    throw new Error('Path escapes workspace boundary.');
+  }
+  return { rel: path.relative(WORKSPACE_ROOT, abs).replace(/\\/g, '/'), abs };
+}
+
+function seedWorkspaceIfEmpty() {
+  try {
+    if (!fs.existsSync(WORKSPACE_ROOT)) {
+      fs.mkdirSync(WORKSPACE_ROOT, { recursive: true });
+    }
+    const entries = fs.readdirSync(WORKSPACE_ROOT);
+    if (entries.length > 0) return;
+
+    const starters: Record<string, string> = {
+      'projects/hello.py': `import math\n\ndef orbit_point(step: int, radius: float = 3.0):\n    angle = step * 0.55\n    return round(radius * math.cos(angle), 3), round(radius * math.sin(angle), 3)\n\nprint("Kinetix Python auto-save workspace ready!")\nfor i in range(1, 6):\n    print(f"  step={i}  coords={orbit_point(i)}")\n`,
+      'projects/orbit.cpp': `#include <iostream>\n#include <vector>\n\nint main() {\n    std::vector<int> values = {10, 20, 30, 40, 50};\n    int sum = 0;\n    for (int v : values) sum += v;\n    std::cout << "C++20 sum = " << sum << "\\n";\n    return 0;\n}\n`,
+      'projects/demo.c': `#include <stdio.h>\n\nint main(void) {\n    for (int i = 1; i <= 5; ++i) {\n        printf("C11 tick %d -> squared %d\\n", i, i * i);\n    }\n    return 0;\n}\n`,
+      'projects/Main.java': `public class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello from Java workspace!");\n        int total = 0;\n        for (int i = 1; i <= 5; i++) total += i;\n        System.out.println("Sum 1..5 = " + total);\n    }\n}\n`,
+      'web/index.html': `<!doctype html>\n<html lang="en">\n<head>\n  <meta charset="UTF-8" />\n  <style>\n    body {\n      margin: 0; min-height: 100vh; display: grid; place-items: center;\n      background: radial-gradient(circle at top, #0f2942, #05070e);\n      color: #e2e8f0; font-family: system-ui, sans-serif;\n    }\n    .card {\n      padding: 28px 36px; border-radius: 14px; text-align: center;\n      background: rgba(11, 16, 27, 0.9); border: 1px solid rgba(0, 229, 255, 0.35);\n      box-shadow: 0 0 36px -8px rgba(0, 229, 255, 0.45);\n    }\n    button {\n      margin-top: 14px; padding: 8px 18px; border: 0; border-radius: 8px;\n      background: #00e5ff; color: #05070e; font-weight: 700; cursor: pointer;\n    }\n  </style>\n</head>\n<body>\n  <div class="card">\n    <h2>Live HTML Preview</h2>\n    <p id="msg">Edit this file — auto-save updates automatically!</p>\n    <button onclick="bump()">Click Pulse</button>\n  </div>\n  <script>\n    let count = 0;\n    function bump() {\n      count++;\n      document.getElementById('msg').textContent = 'Clicked ' + count + ' times!';\n    }\n  </script>\n</body>\n</html>\n`,
+      'config/sample.json': `{\n  "workspace": "Kinetix IDE",\n  "autoSave": true,\n  "debounceMs": 450,\n  "supportedExtensions": [".py", ".cpp", ".c", ".java", ".js", ".ts", ".html", ".json", ".md", ".txt"]\n}\n`,
+      'README.md': `# Kinetix Workspace\n\nCreate files in any folder with **any extension** (.py, .cpp, .c, .java, .js, .ts, .html, .json, .md, .txt, and more).\n\n- **Auto-Save**: Every edit saves automatically after 450ms (or press Ctrl+S / Cmd+S).\n- **Save Anywhere**: Create nested folders inside this workspace or click **Save to PC** to save directly to your computer.\n- **Run & Preview**: Click **Run** (Ctrl/Cmd+Enter) to execute code or preview HTML, JSON, and Markdown.\n`,
+    };
+
+    for (const [rel, content] of Object.entries(starters)) {
+      const { abs } = resolveWorkspacePath(rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, content, 'utf-8');
+    }
+  } catch {
+    // Non-fatal seed error
+  }
+}
+
+seedWorkspaceIfEmpty();
+
+function buildWorkspaceTree(dirAbs: string): Array<{
+  name: string;
+  path: string;
+  type: 'file' | 'folder';
+  size?: number;
+  updatedAt?: string;
+  children?: unknown[];
+}> {
+  if (!fs.existsSync(dirAbs)) return [];
+  const dirents = fs.readdirSync(dirAbs, { withFileTypes: true });
+  const folders: Array<{
+    name: string;
+    path: string;
+    type: 'folder';
+    children: unknown[];
+  }> = [];
+  const files: Array<{
+    name: string;
+    path: string;
+    type: 'file';
+    size: number;
+    updatedAt: string;
+  }> = [];
+
+  for (const d of dirents) {
+    if (d.name.endsWith('.kinetix-tmp')) continue;
+    const childAbs = path.join(dirAbs, d.name);
+    const rel = path.relative(WORKSPACE_ROOT, childAbs).replace(/\\/g, '/');
+    if (d.isDirectory()) {
+      folders.push({
+        name: d.name,
+        path: rel,
+        type: 'folder',
+        children: buildWorkspaceTree(childAbs),
+      });
+    } else if (d.isFile()) {
+      const stat = fs.statSync(childAbs);
+      files.push({
+        name: d.name,
+        path: rel,
+        type: 'file',
+        size: stat.size,
+        updatedAt: stat.mtime.toISOString(),
+      });
+    }
+  }
+
+  folders.sort((a, b) => a.name.localeCompare(b.name));
+  files.sort((a, b) => a.name.localeCompare(b.name));
+  return [...folders, ...files];
+}
+
+const saveFileSchema = z.object({
+  path: z.string().min(1).max(260),
+  content: z.string().max(MAX_FILE_BYTES),
+});
+
+const mkdirSchema = z.object({
+  path: z.string().min(1).max(260),
+});
+
+const renameSchema = z.object({
+  fromPath: z.string().min(1).max(260),
+  toPath: z.string().min(1).max(260),
+});
+
+app.get('/api/workspace/tree', (_req: Request, res: Response) => {
+  try {
+    if (!fs.existsSync(WORKSPACE_ROOT)) {
+      fs.mkdirSync(WORKSPACE_ROOT, { recursive: true });
+    }
+    res.json({ tree: buildWorkspaceTree(WORKSPACE_ROOT) });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to read workspace.' });
+  }
+});
+
+app.get('/api/workspace/file', (req: Request, res: Response) => {
+  try {
+    const rawPath = typeof req.query.path === 'string' ? req.query.path : '';
+    const { rel, abs } = resolveWorkspacePath(rawPath);
+    if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+      res.status(404).json({ error: 'File not found.' });
+      return;
+    }
+    const stat = fs.statSync(abs);
+    if (stat.size > MAX_FILE_BYTES) {
+      res.status(413).json({ error: 'File exceeds maximum editable size (256 KB).' });
+      return;
+    }
+    const content = fs.readFileSync(abs, 'utf-8');
+    res.json({
+      path: rel,
+      name: path.basename(abs),
+      content,
+      size: stat.size,
+      updatedAt: stat.mtime.toISOString(),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid file request.' });
+  }
+});
+
+app.put('/api/workspace/file', (req: Request, res: Response) => {
+  const parsed = saveFileSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid save payload.' });
+    return;
+  }
+  try {
+    const { rel, abs } = resolveWorkspacePath(parsed.data.path);
+    const parentDir = path.dirname(abs);
+    fs.mkdirSync(parentDir, { recursive: true });
+
+    const tmp = `${abs}.${process.pid}.kinetix-tmp`;
+    fs.writeFileSync(tmp, parsed.data.content, 'utf-8');
+    fs.renameSync(tmp, abs);
+
+    const stat = fs.statSync(abs);
+    res.json({
+      path: rel,
+      name: path.basename(abs),
+      size: stat.size,
+      updatedAt: stat.mtime.toISOString(),
+    });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to save file.' });
+  }
+});
+
+app.post('/api/workspace/mkdir', (req: Request, res: Response) => {
+  const parsed = mkdirSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid folder path.' });
+    return;
+  }
+  try {
+    const { rel, abs } = resolveWorkspacePath(parsed.data.path);
+    fs.mkdirSync(abs, { recursive: true });
+    res.status(201).json({ path: rel, tree: buildWorkspaceTree(WORKSPACE_ROOT) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to create folder.' });
+  }
+});
+
+app.post('/api/workspace/rename', (req: Request, res: Response) => {
+  const parsed = renameSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid rename payload.' });
+    return;
+  }
+  try {
+    const src = resolveWorkspacePath(parsed.data.fromPath);
+    const dst = resolveWorkspacePath(parsed.data.toPath);
+    if (!fs.existsSync(src.abs)) {
+      res.status(404).json({ error: 'Source file or folder not found.' });
+      return;
+    }
+    if (fs.existsSync(dst.abs) && src.abs !== dst.abs) {
+      res.status(409).json({ error: 'Destination path already exists.' });
+      return;
+    }
+    fs.mkdirSync(path.dirname(dst.abs), { recursive: true });
+    fs.renameSync(src.abs, dst.abs);
+    res.json({ fromPath: src.rel, toPath: dst.rel, tree: buildWorkspaceTree(WORKSPACE_ROOT) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to move or rename.' });
+  }
+});
+
+app.delete('/api/workspace/entry', (req: Request, res: Response) => {
+  try {
+    const rawPath = typeof req.query.path === 'string' ? req.query.path : '';
+    const { abs } = resolveWorkspacePath(rawPath, false);
+    if (!fs.existsSync(abs)) {
+      res.status(404).json({ error: 'Entry not found.' });
+      return;
+    }
+    fs.rmSync(abs, { recursive: true, force: true });
+    res.json({ ok: true, tree: buildWorkspaceTree(WORKSPACE_ROOT) });
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to delete entry.' });
+  }
+});
+
 // JSON error guard for malformed bodies
 app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
   res.status(400).json({ error: err.message || 'Bad request.' });
@@ -944,7 +1194,10 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(process.cwd(), 'dist');
+    const currentDir = path.dirname(fileURLToPath(import.meta.url));
+    const distDir = fs.existsSync(path.join(currentDir, 'index.html'))
+      ? currentDir
+      : path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

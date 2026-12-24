@@ -1,0 +1,37 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build web app and backend server
+        run: npm run build
+
+      - name: Install Electron packager tools
+        run: npm install --no-save electron electron-builder
+
+      - name: Build Windows Installer (.exe)
+        run: npx electron-builder --config electron-builder.json --win --x64
+
+      - name: Upload Windows EXE Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kinetix-Windows-EXE
+          path: release/*.exe

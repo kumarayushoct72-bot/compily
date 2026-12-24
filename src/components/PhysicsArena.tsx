@@ -205,29 +205,259 @@ export const PhysicsArena: React.FC<PhysicsArenaProps> = ({
     const container = mountRef.current;
     if (!container) return;
 
+    let disposed = false;
+    let frameId = 0;
+
+    // Interactive 2D Canvas neon physics fallback when WebGL is unavailable or fails
+    const start2DFallback = () => {
+      if (disposed) return;
+      const canvas = document.createElement('canvas');
+      canvas.style.width = '100%';
+      canvas.style.height = '100%';
+      canvas.style.display = 'block';
+      container.innerHTML = '';
+      container.appendChild(canvas);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        setContextLost(true);
+        return;
+      }
+
+      const resize2D = () => {
+        const w = container.clientWidth || window.innerWidth;
+        const h = container.clientHeight || window.innerHeight;
+        canvas.width = w;
+        canvas.height = h;
+      };
+      resize2D();
+      window.addEventListener('resize', resize2D);
+
+      const nodes = Array.from({ length: 36 }, (_, i) => {
+        const ang = (i / 36) * Math.PI * 2;
+        const rad = 95 + (i % 4) * 42;
+        return {
+          x: (canvas.width / 2) + Math.cos(ang) * rad,
+          y: (canvas.height / 2) + Math.sin(ang) * rad,
+          vx: -Math.sin(ang) * 90,
+          vy: Math.cos(ang) * 90,
+          r: 4 + (i % 3) * 2.5,
+        };
+      });
+
+      let px = -9999;
+      let py = -9999;
+      let wave = 1;
+      let last = performance.now();
+
+      const onMove2D = (e: PointerEvent) => {
+        const rect = canvas.getBoundingClientRect();
+        px = e.clientX - rect.left;
+        py = e.clientY - rect.top;
+      };
+      const onUp2D = () => {
+        pulseFlagRef.current = true;
+      };
+      canvas.addEventListener('pointermove', onMove2D);
+      canvas.addEventListener('pointerup', onUp2D);
+
+      const tick2D = () => {
+        if (disposed) return;
+        const now = performance.now();
+        const dt = Math.min((now - last) / 1000, 0.05);
+        last = now;
+        const w = canvas.width;
+        const h = canvas.height;
+        const cx = w / 2;
+        const cy = h / 2;
+        const pal = ACCENT_PALETTES[themeRef.current];
+
+        ctx.fillStyle = 'rgba(5, 7, 14, 0.32)';
+        ctx.fillRect(0, 0, w, h);
+
+        // Subtle grid
+        ctx.strokeStyle = 'rgba(0, 229, 255, 0.05)';
+        ctx.lineWidth = 1;
+        for (let gx = 0; gx < w; gx += 64) {
+          ctx.beginPath();
+          ctx.moveTo(gx, 0);
+          ctx.lineTo(gx, h);
+          ctx.stroke();
+        }
+        for (let gy = 0; gy < h; gy += 64) {
+          ctx.beginPath();
+          ctx.moveTo(0, gy);
+          ctx.lineTo(w, gy);
+          ctx.stroke();
+        }
+
+        if (resetFlagRef.current) {
+          resetFlagRef.current = false;
+          nodes.forEach((n, i) => {
+            const ang = (i / nodes.length) * Math.PI * 2;
+            const rad = 110 + (i % 4) * 38;
+            n.x = cx + Math.cos(ang) * rad;
+            n.y = cy + Math.sin(ang) * rad;
+            n.vx = -Math.sin(ang) * 90;
+            n.vy = Math.cos(ang) * 90;
+          });
+        }
+
+        const blast = pulseFlagRef.current;
+        if (blast) {
+          pulseFlagRef.current = false;
+          wave = 0;
+          soundEngine.playShockwave();
+        }
+        if (wave < 1) {
+          wave = Math.min(1, wave + dt * 1.4);
+          ctx.beginPath();
+          ctx.arc(cx, cy, 40 + wave * Math.min(w, h) * 0.45, 0, Math.PI * 2);
+          ctx.strokeStyle = pal.hex;
+          ctx.globalAlpha = (1 - wave) * 0.7;
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+
+        // Core glow
+        const coreGrad = ctx.createRadialGradient(cx, cy, 6, cx, cy, 90);
+        coreGrad.addColorStop(0, pal.hex);
+        coreGrad.addColorStop(0.4, 'rgba(139, 92, 246, 0.25)');
+        coreGrad.addColorStop(1, 'rgba(5, 7, 14, 0)');
+        ctx.fillStyle = coreGrad;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 90, 0, Math.PI * 2);
+        ctx.fill();
+
+        const mode = modeRef.current;
+        let energy = 0;
+        for (const n of nodes) {
+          const dx = cx - n.x;
+          const dy = cy - n.y;
+          const d = Math.hypot(dx, dy) || 1;
+          if (blast) {
+            n.vx -= (dx / d) * 320;
+            n.vy -= (dy / d) * 320;
+          }
+          if (mode === 'gravity') {
+            n.vy += 420 * dt;
+          } else if (mode === 'vortex') {
+            n.vx += (-dy / d) * 260 * dt + (dx / d) * (d - 160) * 1.6 * dt;
+            n.vy += (dx / d) * 260 * dt + (dy / d) * (d - 160) * 1.6 * dt;
+          } else {
+            n.vx += (dx / d) * (d - 180) * 1.4 * dt + (-dy / d) * 110 * dt;
+            n.vy += (dy / d) * (d - 180) * 1.4 * dt + (dx / d) * 110 * dt;
+          }
+
+          const pdx = n.x - px;
+          const pdy = n.y - py;
+          const pd = Math.hypot(pdx, pdy);
+          if (pd > 0 && pd < 140) {
+            n.vx += (pdx / pd) * 480 * dt;
+            n.vy += (pdy / pd) * 480 * dt;
+          }
+
+          n.vx *= Math.exp(-0.6 * dt);
+          n.vy *= Math.exp(-0.6 * dt);
+          n.x += n.vx * dt;
+          n.y += n.vy * dt;
+
+          if (n.x < n.r) { n.x = n.r; n.vx = Math.abs(n.vx) * 0.85; }
+          if (n.x > w - n.r) { n.x = w - n.r; n.vx = -Math.abs(n.vx) * 0.85; }
+          if (n.y < n.r) { n.y = n.r; n.vy = Math.abs(n.vy) * 0.85; }
+          if (n.y > h - n.r) { n.y = h - n.r; n.vy = -Math.abs(n.vy) * 0.85; }
+          energy += (n.vx * n.vx + n.vy * n.vy) * 0.0002;
+        }
+
+        // Links
+        let links = 0;
+        ctx.strokeStyle = pal.hex;
+        for (let i = 0; i < nodes.length; i++) {
+          for (let j = i + 1; j < nodes.length; j++) {
+            const a = nodes[i];
+            const b = nodes[j];
+            const d = Math.hypot(a.x - b.x, a.y - b.y);
+            if (d < 135) {
+              ctx.globalAlpha = (1 - d / 135) * 0.45;
+              ctx.beginPath();
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(b.x, b.y);
+              ctx.stroke();
+              links++;
+            }
+          }
+        }
+        ctx.globalAlpha = 1;
+
+        for (let i = 0; i < nodes.length; i++) {
+          const n = nodes[i];
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
+          ctx.fillStyle = i % 3 === 0 ? '#a855f7' : pal.hex;
+          ctx.fill();
+        }
+
+        if (Math.random() < 0.08) {
+          setMetrics({ fps: 60, kineticEnergy: Number(energy.toFixed(1)), links });
+        }
+
+        frameId = requestAnimationFrame(tick2D);
+      };
+
+      (container as unknown as { __resetPhysics?: () => void }).__resetPhysics = () => {
+        resetFlagRef.current = true;
+        pulseFlagRef.current = true;
+      };
+
+      tick2D();
+
+      return () => {
+        disposed = true;
+        cancelAnimationFrame(frameId);
+        window.removeEventListener('resize', resize2D);
+        canvas.removeEventListener('pointermove', onMove2D);
+        canvas.removeEventListener('pointerup', onUp2D);
+        if (canvas.parentNode === container) container.removeChild(canvas);
+      };
+    };
+
     const isSoftwareGl = detectSoftwareGl();
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
 
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x05070e);
-    scene.fog = new THREE.FogExp2(0x05070e, 0.032);
+    let renderer: THREE.WebGLRenderer;
+    let scene: THREE.Scene;
+    let camera: THREE.PerspectiveCamera;
+    let envTarget: THREE.WebGLRenderTarget | null = null;
+    try {
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x05070e);
+      scene.fog = new THREE.FogExp2(0x05070e, 0.032);
 
-    const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 140);
-    camera.position.set(0, 6.2, 13.8);
+      camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 140);
+      camera.position.set(0, 6.2, 13.8);
 
-    const renderer = new THREE.WebGLRenderer({
-      antialias: !isSoftwareGl,
-      powerPreference: 'high-performance',
-    });
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(width, height);
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    container.appendChild(renderer.domElement);
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.15;
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+      renderer.setSize(width, height);
+      renderer.shadowMap.enabled = !isSoftwareGl;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      container.appendChild(renderer.domElement);
+
+      // Mandatory studio environment map for metallic reflections
+      const pmremGenerator = new THREE.PMREMGenerator(renderer);
+      envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+      scene.environment = envTarget.texture;
+      pmremGenerator.dispose();
+    } catch {
+      return start2DFallback();
+    }
 
     const handleContextLost = (e: Event) => {
       e.preventDefault();
@@ -238,12 +468,6 @@ export const PhysicsArena: React.FC<PhysicsArenaProps> = ({
     };
     renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
     renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
-
-    // Mandatory studio environment map for metallic reflections
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envTarget.texture;
-    pmremGenerator.dispose();
 
     // Post-processing bloom (real GPUs only)
     let composer: EffectComposer | null = null;
@@ -571,8 +795,6 @@ export const PhysicsArena: React.FC<PhysicsArenaProps> = ({
     window.addEventListener('resize', onResize);
 
     // Animation loop (paced properly on software WebGL via afterDraw)
-    let frameId = 0;
-    let disposed = false;
     let lastTime = performance.now();
     let elapsed = 0;
     let fpsAccum = 0;
@@ -584,6 +806,10 @@ export const PhysicsArena: React.FC<PhysicsArenaProps> = ({
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
+      if (!gl || typeof gl.fenceSync !== 'function') {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
@@ -883,7 +1109,7 @@ export const PhysicsArena: React.FC<PhysicsArenaProps> = ({
       controls.dispose();
       gridTex.dispose();
       contactTex.dispose();
-      envTarget.dispose();
+      envTarget?.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);

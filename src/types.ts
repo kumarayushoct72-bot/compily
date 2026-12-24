@@ -103,3 +103,23 @@ export interface SearchResultItem {
   language?: CompilerLanguage;
   physicsMode?: PhysicsMode;
 }
+
+export interface WorkspaceNode {
+  name: string;
+  path: string;
+  type: 'file' | 'folder';
+  size?: number;
+  updatedAt?: string;
+  children?: WorkspaceNode[];
+}
+
+export interface WorkspaceFileData {
+  path: string;
+  name: string;
+  content: string;
+  size: number;
+  updatedAt: string;
+}
+
+export type SaveStatus = 'saved' | 'saving' | 'unsaved' | 'error';
+
